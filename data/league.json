@@ -10,7 +10,9 @@
     {
       "id": "pmxqmlllk2464",
       "name": "Olives",
-      "golfers": [],
+      "golfers": [
+        "57366"
+      ],
       "dreg": null
     },
     {
@@ -27,42 +29,50 @@
         "59440",
         "57869",
         "50188"
-      ]
+      ],
+      "dreg": null
     },
     {
       "id": "pmxqq9w2ipcno",
       "name": "7-Iron",
-      "golfers": []
+      "golfers": [],
+      "dreg": null
     },
     {
       "id": "pmxqqalgjipoa",
       "name": "6 Foot Gimmees",
-      "golfers": []
+      "golfers": [],
+      "dreg": null
     },
     {
       "id": "pmxqqb3ggik4u",
       "name": "Wieners",
-      "golfers": []
+      "golfers": [],
+      "dreg": null
     },
     {
       "id": "pmxqqbiexywwq",
       "name": "JS",
-      "golfers": []
+      "golfers": [],
+      "dreg": null
     },
     {
       "id": "pmxqqc2ao1mur",
       "name": "Bruno Mars",
-      "golfers": []
+      "golfers": [],
+      "dreg": null
     },
     {
       "id": "pmxqqcjembimf",
       "name": "3 Off the Tee",
-      "golfers": []
+      "golfers": [],
+      "dreg": null
     },
     {
       "id": "pmxqqcwpsp1n5",
       "name": "CAL",
-      "golfers": []
+      "golfers": [],
+      "dreg": null
     },
     {
       "id": "pmxqqdiu76aed",
@@ -78,12 +88,14 @@
         "36799",
         "34256",
         "25900"
-      ]
+      ],
+      "dreg": null
     },
     {
       "id": "pmxqqe2e058fa",
       "name": "McDivot",
-      "golfers": []
+      "golfers": [],
+      "dreg": null
     }
   ],
   "banned": [],
