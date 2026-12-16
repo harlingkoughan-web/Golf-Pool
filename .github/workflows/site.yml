@@ -1,0 +1,53 @@
+name: Update golf money and publish site
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Every day at 12:17 UTC (8:17 am Atlantic / 5:17 am Pacific).
+    # New money is only added when the PGA Tour posts a new tournament.
+    - cron: "17 12 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: golf-pool-site
+  cancel-in-progress: false
+
+jobs:
+  update-and-publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the latest PGA Tour money
+        if: github.event_name != 'push'
+        run: python3 scripts/update_golf.py
+
+      - name: Save the new money to the repository
+        if: github.event_name != 'push'
+        run: |
+          if git diff --quiet -- data/golf.json; then
+            echo "Nothing new."
+          else
+            git config user.name "golf-pool-bot"
+            git config user.email "golf-pool-bot@users.noreply.github.com"
+            git add data/golf.json
+            git commit -m "Update golf money"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4
