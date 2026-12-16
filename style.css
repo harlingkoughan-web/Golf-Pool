@@ -270,6 +270,9 @@ button.mini-row.dim { opacity: .6; }
 .modal.wide-modal { max-width: 40rem; max-height: 90vh; overflow: auto; }
 .modal.wide-modal .cards { margin: 0; }
 
+.modal .acts button.big-action { width: 100%; min-height: 4rem; font-size: 1.25rem; margin-bottom: .8rem; }
+.modal .acts button.big-action:not(.danger) { background: var(--green); color: #fff; border-color: var(--green); }
+
 /* ---------- dialog ---------- */
 .modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 1rem; }
 .modal { background: #fff; border-radius: 18px; max-width: 32rem; width: 100%; padding: 1.3rem; border: 4px solid var(--green); }

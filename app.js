@@ -454,14 +454,15 @@
       isOrg() ? addPersonButton() : null));
   }
 
-  function addPersonButton() {
+  function addPersonButton(label) {
     return h("button", { class: "gold", onclick: async () => {
       const name = await askText("Type the new person's name:", "", "Add person");
       if (!name) return;
       const id = uid("p");
+      S.picker = null;
       change("added " + name, (L) => L.people.push({ id, name, golfers: [] }));
       go("#team/" + id);
-    } }, "＋ Add a person");
+    } }, label || "＋ Add a person");
   }
 
   // ------------------------------------------------------------------ page: teams
@@ -511,7 +512,7 @@
         h("span", { class: "gmoney num" }, fmt$(m))),
       h("div", { class: "line2" }, h("strong", null, "Won " + seasonRange()),
         " · paid in " + (C.paid[id] || 0) + (C.paid[id] === 1 ? " tournament" : " tournaments"),
-        opts.inTeam && C.last ? " · " + latest(C).toLowerCase() + ": " + fmt$(wk) : ""),
+        opts.inTeam && C.last ? " · " + "latest week (" + shortDate(C.last.date) + ")" + ": " + fmt$(wk) : ""),
       calLines(g).map((t) => h("div", { class: "line2 muted" }, t)),
       h("div", { class: "tags" },
         h("span", { class: "tag tour-" + (g.tour || "pga") }, TOUR_NAME[g.tour || "pga"]),
@@ -538,7 +539,7 @@
       h("p", { class: "name" }, p.name),
       h("p", { class: "big num" }, fmt$(r.total)),
       h("p", { class: "lead" }, "Team total, " + seasonRange()),
-      h("p", { class: "lead" }, ordinal(r.rank) + " place" + (r.tie ? " (tie)" : "") + " out of " + C.rows.length + (C.last ? " · " + latest(C).toLowerCase() + ": " + plus$(r.week) : ""))));
+      h("p", { class: "lead" }, ordinal(r.rank) + " place" + (r.tie ? " (tie)" : "") + " out of " + C.rows.length + (C.last ? " · " + "latest week (" + shortDate(C.last.date) + ")" + ": " + plus$(r.week) : ""))));
 
     const list = p.golfers.slice().sort((a, b) => (C.money[b] || 0) - (C.money[a] || 0));
     app.append(h("h3", null, p.name + "'s golfers (" + p.golfers.length + " of " + S.league.teamSize + ")"));
@@ -571,6 +572,7 @@
     if (org) {
       app.append(h("fieldset", { class: "no-print" }, h("legend", null, "Organizer: this person"),
         h("div", { class: "btn-row" },
+          addPersonButton("＋ Add the next person"),
           h("button", { class: "light", onclick: async () => {
             const name = await askText("Type the new name:", p.name, "Save name");
             if (name && name !== p.name) change("renamed " + p.name + " to " + name, (L) => { L.people.find((x) => x.id === p.id).name = name; });
@@ -604,8 +606,12 @@
       app.append(h("div", { class: "picker-banner no-print" },
         h("span", null, kind === "dreg"
           ? ["🎲 Choosing the Dregs pick for ", h("u", null, pickFor.name)]
-          : ["Choosing golfers for ", h("u", null, pickFor.name), " (" + pickFor.golfers.length + " of " + S.league.teamSize + ")"]),
-        h("button", { class: "light small-btn", onclick: () => { const id = S.picker.id; S.picker = null; go("#team/" + encodeURIComponent(id)); } }, "✔ Done")));
+          : pickFor.golfers.length >= S.league.teamSize
+            ? ["✔ ", h("u", null, pickFor.name), "'s team is full (" + pickFor.golfers.length + " of " + S.league.teamSize + ")"]
+            : ["Choosing golfers for ", h("u", null, pickFor.name), " — " + pickFor.golfers.length + " of " + S.league.teamSize + " picked. Tap a golfer's name to add him or her."]),
+        h("span", { class: "btn-row", style: "margin:0" },
+          kind !== "dreg" && pickFor.golfers.length >= S.league.teamSize ? addPersonButton("＋ Add the next person") : null,
+          h("button", { class: "light small-btn", onclick: () => { const id = S.picker.id; S.picker = null; go("#team/" + encodeURIComponent(id)); } }, "✔ Done"))));
     } else {
       app.append(h("p", { class: "lead" }, "Golfers from the PGA Tour, PGA Tour Champions, LPGA Tour and PGA Tour non-members. The big number is what each has won " + seasonRange() + "."));
     }
@@ -700,12 +706,16 @@
 
   function openGolfer(id, C, pickFor, kind) {
     const close = () => back.remove();
-    const card = golferCard(id, C, { actions: isOrg() ? golferActions(id, C, pickFor, kind) : null });
+    const acts = isOrg() ? golferActions(id, C, pickFor, kind) : null;
+    const big = pickFor && acts && acts.length ? acts[0] : null;     // the add / Dregs button
+    if (big) big.className = big.className.replace("small-btn", "big-action").replace("danger", "danger big-action");
+    const card = golferCard(id, C, { actions: big ? null : acts });
     const box = h("div", { class: "modal wide-modal", role: "dialog", "aria-modal": "true" },
+      big ? h("div", { class: "acts" }, big) : null,
       h("ul", { class: "cards" }, card),
       h("div", { class: "btn-row" }, h("button", { class: "light wide", onclick: close }, "Close")));
     // any organizer button inside closes this box first (its own question box, if any, still appears)
-    card.addEventListener("click", (e) => { if (e.target.closest(".acts button")) close(); }, true);
+    box.addEventListener("click", (e) => { if (e.target.closest(".acts button")) close(); }, true);
     const back = h("div", { class: "modal-back", onclick: (e) => { if (e.target === back) close(); } }, box);
     document.body.appendChild(back);
     box.querySelector("button.light.wide").focus();
@@ -729,13 +739,13 @@
           change(pickFor.name + " Dregs pick " + name, (L) => { L.people.find((x) => x.id === pickFor.id).dreg = id; });
           toast(name + " is " + pickFor.name + "'s Dregs pick.");
           S.picker = null; go("#dregs");
-        } }, "🎲 Make him " + pickFor.name + "'s Dregs pick"));
+        } }, "🎲 Make " + name + " " + pickFor.name + "'s Dregs pick"));
       }
     } else if (pickFor) {
       if (pickFor.golfers.includes(id)) {
         acts.push(h("button", { class: "danger small-btn", onclick: () => change("removed " + name + " from " + pickFor.name, (L) => {
           const q = L.people.find((x) => x.id === pickFor.id); q.golfers = q.golfers.filter((x) => x !== id);
-        }) }, "✔ On " + pickFor.name + "'s team — take off"));
+        }) }, "✔ Already on " + pickFor.name + "'s team — tap to take off"));
       } else {
         acts.push(h("button", { class: "small-btn", onclick: async () => {
           if (banned && !(await ask(name + " is banned this season. Add him anyway?", "Yes, add him", "No"))) return;
@@ -744,7 +754,7 @@
           if (pickFor.golfers.length >= S.league.teamSize && !(await ask(pickFor.name + " already has " + pickFor.golfers.length + " golfers. Add another one anyway?", "Yes, add him", "No"))) return;
           change("added " + name + " to " + pickFor.name, (L) => L.people.find((x) => x.id === pickFor.id).golfers.push(id));
           toast(name + " added to " + pickFor.name + "'s team.");
-        } }, "＋ Add to " + pickFor.name + "'s team"));
+        } }, "＋ Add " + name + " to " + pickFor.name + "'s team"));
       }
     } else {
       acts.push(h("button", { class: "light small-btn", onclick: () => change((banned ? "unbanned " : "banned ") + name, (L) => {
