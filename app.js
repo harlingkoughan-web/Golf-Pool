@@ -12,7 +12,7 @@
     saving: false, dirty: false, saveError: null, saveTimer: null, pendingMsg: [],
     undo: [],
     picker: null,           // person id while choosing a golfer for that person
-    golferFilter: "available", golferSort: "money", golferSearch: "", golferView: "four",
+    golferFilter: "available", golferSort: "money", golferSearch: "", golferView: "four", colShow: {},
   };
   const ls = {
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -70,6 +70,11 @@
     const d = parseDate(iso);
     return d ? d.toLocaleDateString("en-CA", { month: "short", year: "numeric" }).replace(".", "") : "";
   }
+  function shortDate(iso) {
+    const d = parseDate(iso);
+    return d ? d.toLocaleDateString("en-CA", { month: "short", day: "numeric" }).replace(".", "") : "";
+  }
+  const latest = (C) => C.last ? "Latest week (" + shortDate(C.last.date) + ")" : "";
   const seasonRange = () => monthYear(S.league.season.start) + " – " + monthYear(S.league.season.end);
   const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -424,7 +429,7 @@
         h("span", { class: "who" }, r.p.name,
           h("span", { class: "sub" }, r.p.golfers.length + " golfers", move ? " · " : "", move, " · See team ›")),
         h("span", { class: "total num" }, fmt$(r.total),
-          showWeek && C.last ? h("span", { class: "sub" }, (r.week ? plus$(r.week) : "$0") + " last week") : null)));
+          showWeek && C.last ? h("span", { class: "sub" }, latest(C) + ": " + (r.week ? plus$(r.week) : "$0")) : null)));
   }
 
   function pageStandings(app, C) {
@@ -440,7 +445,7 @@
       app.append(h("div", { class: "notice" },
         h("p", null, h("strong", null, "Totals count every tournament from " + seasonRange() + ". ")),
         h("p", null, h("strong", null, "Last week counted (" + niceDate(C.last.date) + "): "), C.last.label),
-        best && best.week > 0 ? h("p", null, h("strong", null, "Best week: "), best.p.name + " earned " + fmt$(best.week)) : null));
+        best && best.week > 0 ? h("p", null, h("strong", null, "Best in the latest week (" + shortDate(C.last.date) + "): "), best.p.name + " earned " + fmt$(best.week)) : null));
     }
     app.append(h("p", { class: "lead no-print" }, "Tap a name to see that person's golfers. The bonus game is on ", h("a", { href: "#dregs" }, "The Dregs"), " page."));
     app.append(h("ol", { class: "board", "aria-label": "Standings" }, C.rows.map((r) => personRow(r, C, true))));
@@ -506,14 +511,14 @@
         h("span", { class: "gmoney num" }, fmt$(m))),
       h("div", { class: "line2" }, h("strong", null, "Won " + seasonRange()),
         " · paid in " + (C.paid[id] || 0) + (C.paid[id] === 1 ? " tournament" : " tournaments"),
-        opts.inTeam && C.last ? " · last week: " + fmt$(wk) : ""),
+        opts.inTeam && C.last ? " · " + latest(C).toLowerCase() + ": " + fmt$(wk) : ""),
       calLines(g).map((t) => h("div", { class: "line2 muted" }, t)),
       h("div", { class: "tags" },
         h("span", { class: "tag tour-" + (g.tour || "pga") }, TOUR_NAME[g.tour || "pga"]),
         banned ? h("span", { class: "tag banned" }, "⛔ Banned this season") : null,
         owners.length ? h("span", { class: "tag taken" }, (opts.inTeam ? "Also on: " : "On team: ") + owners.map((p) => p.name).join(", ")) : null,
         dregs.length ? h("span", { class: "tag dreg" }, "🎲 Dregs pick: " + dregs.map((p) => p.name).join(", ")) : null,
-        wk && !opts.inTeam ? h("span", { class: "tag week" }, plus$(wk) + " last week") : null,
+        wk && !opts.inTeam ? h("span", { class: "tag week" }, shortDate(C.last.date) + " week: " + plus$(wk)) : null,
         g.custom ? h("span", { class: "tag" }, "Added by organizer") : null),
       opts.actions ? h("div", { class: "acts no-print" }, opts.actions) : null);
   }
@@ -533,7 +538,7 @@
       h("p", { class: "name" }, p.name),
       h("p", { class: "big num" }, fmt$(r.total)),
       h("p", { class: "lead" }, "Team total, " + seasonRange()),
-      h("p", { class: "lead" }, ordinal(r.rank) + " place" + (r.tie ? " (tie)" : "") + " out of " + C.rows.length + (C.last ? " · " + plus$(r.week) + " last week" : ""))));
+      h("p", { class: "lead" }, ordinal(r.rank) + " place" + (r.tie ? " (tie)" : "") + " out of " + C.rows.length + (C.last ? " · " + latest(C).toLowerCase() + ": " + plus$(r.week) : ""))));
 
     const list = p.golfers.slice().sort((a, b) => (C.money[b] || 0) - (C.money[a] || 0));
     app.append(h("h3", null, p.name + "'s golfers (" + p.golfers.length + " of " + S.league.teamSize + ")"));
@@ -643,16 +648,18 @@
       const q = norm(S.golferSearch);
       if (S.golferView === "four") {
         const groups = TOURS.map(([t, name]) => ({ t, name, list: list.filter((x) => (x.g.tour || "pga") === t) }));
-        resultsBox.append(h("p", { class: "muted", role: "status" }, "Showing " + list.length + (list.length === 1 ? " golfer" : " golfers") + " in four lists. Tap a list name to jump to it:"),
-          h("div", { class: "btn-row no-print" }, groups.map((gr) => h("button", { class: "light small-btn",
-            onclick: () => { const el = document.getElementById("list-" + gr.t); if (el) el.scrollIntoView({ behavior: "smooth" }); } },
-            gr.name + " (" + gr.list.length + ")"))));
+        resultsBox.append(h("p", { class: "muted", role: "status" }, "Showing " + list.length + (list.length === 1 ? " golfer" : " golfers") + " in four lists, side by side. Tap a golfer's name to see more about him or her."));
+        const cols = h("div", { class: "tour-cols" });
         for (const gr of groups) {
-          resultsBox.append(h("h3", { id: "list-" + gr.t, class: "list-head tour-" + gr.t }, gr.name + " — " + gr.list.length + " golfer" + (gr.list.length === 1 ? "" : "s")));
-          if (!gr.list.length) resultsBox.append(h("p", { class: "muted" }, "None to show."));
-          else resultsBox.append(cards(gr.list, q ? 300 : 150));
-          if (gr.list.length > (q ? 300 : 150)) resultsBox.append(h("p", { class: "muted" }, "Type a name above to find more golfers on this list."));
+          const shown = q ? 100 : (S.colShow[gr.t] || 15);
+          const col = h("section", { class: "tour-col tour-" + gr.t, "aria-label": gr.name },
+            h("h3", { class: "col-head" }, gr.name, h("span", { class: "small muted" }, " (" + gr.list.length + ")")));
+          if (!gr.list.length) col.append(h("p", { class: "muted small" }, "None to show."));
+          col.append(h("ol", { class: "mini-list" }, gr.list.slice(0, shown).map((x, k) => miniRow(x, k + 1, C, pickFor, kind))));
+          if (gr.list.length > shown) col.append(h("button", { class: "light small-btn wide", onclick: () => { S.colShow[gr.t] = shown + 15; draw(); } }, "Show 15 more"));
+          cols.append(col);
         }
+        resultsBox.append(cols);
       } else {
         resultsBox.append(h("p", { class: "muted", role: "status" }, "Showing " + list.length + (list.length === 1 ? " golfer" : " golfers") + " from all tours in one list."));
         resultsBox.append(cards(list, 300));
@@ -677,6 +684,31 @@
     if (org && !pickFor) app.append(h("div", { class: "btn-row no-print" }, h("button", { class: "light", onclick: addCustomGolfer }, "＋ Add a golfer who is not on these lists")));
     app.append(resultsBox);
     draw();
+  }
+
+  function miniRow(x, place, C, pickFor, kind) {
+    const who = [...(C.owners[x.id] || []).map((p) => p.name), ...(C.dregOwners[x.id] || []).map((p) => p.name + " (Dregs)")];
+    const banned = S.league.banned.includes(x.id);
+    const mine = pickFor && (kind === "dreg" ? pickFor.dreg === x.id : pickFor.golfers.includes(x.id));
+    return h("li", null, h("button", { class: "mini-row" + (mine ? " mine" : "") + (banned ? " dim" : ""), onclick: () => openGolfer(x.id, C, pickFor, kind) },
+      h("span", { class: "mr-name" }, h("span", { class: "muted" }, place + ". "), x.g.name),
+      h("span", { class: "mr-money num" }, fmt$(x.m)),
+      mine ? h("span", { class: "mr-who mine" }, "✔ " + (kind === "dreg" ? "Dregs pick" : "On this team")) : null,
+      who.length ? h("span", { class: "mr-who" }, "Picked by " + who.join(", ")) : null,
+      banned ? h("span", { class: "mr-who banned" }, "Banned") : null));
+  }
+
+  function openGolfer(id, C, pickFor, kind) {
+    const close = () => back.remove();
+    const card = golferCard(id, C, { actions: isOrg() ? golferActions(id, C, pickFor, kind) : null });
+    const box = h("div", { class: "modal wide-modal", role: "dialog", "aria-modal": "true" },
+      h("ul", { class: "cards" }, card),
+      h("div", { class: "btn-row" }, h("button", { class: "light wide", onclick: close }, "Close")));
+    // any organizer button inside closes this box first (its own question box, if any, still appears)
+    card.addEventListener("click", (e) => { if (e.target.closest(".acts button")) close(); }, true);
+    const back = h("div", { class: "modal-back", onclick: (e) => { if (e.target === back) close(); } }, box);
+    document.body.appendChild(back);
+    box.querySelector("button.light.wide").focus();
   }
 
   function golferActions(id, C, pickFor, kind) {
@@ -808,7 +840,7 @@
           h("button", { class: "row-btn", onclick: () => go("#team/" + encodeURIComponent(r.p.id)) },
             h("span", { class: "place num" }, medal ? h("span", { "aria-hidden": "true" }, medal) : null, h("span", null, ordinal(r.rank)), r.tie ? h("small", null, "tie") : null),
             h("span", { class: "who" }, r.p.name, h("span", { class: "sub" }, "🎲 " + g.name + " · " + TOUR_NAME[g.tour || "pga"])),
-            h("span", { class: "total num" }, fmt$(r.total), C.last ? h("span", { class: "sub" }, (r.week ? plus$(r.week) : "$0") + " last week") : null)));
+            h("span", { class: "total num" }, fmt$(r.total), C.last ? h("span", { class: "sub" }, latest(C) + ": " + (r.week ? plus$(r.week) : "$0")) : null)));
       })));
     }
     const missing = S.league.people.filter((p) => !p.dreg).sort((a, b) => a.name.localeCompare(b.name));

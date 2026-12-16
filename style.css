@@ -247,6 +247,29 @@ table.simple td.r, table.simple th.r { text-align: right; white-space: nowrap; }
 fieldset { border: 2px solid var(--line); border-radius: var(--radius); padding: .6rem 1rem 1rem; margin: 1rem 0; background: var(--card); }
 legend { font-weight: 800; font-size: 1.2rem; padding: 0 .4rem; }
 
+/* ---------- four lists side by side ---------- */
+.tour-cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; align-items: start; margin-top: .6rem; }
+@media (max-width: 47rem) { .tour-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; } }
+.tour-col { background: var(--card); border: 2px solid var(--line); border-top: 8px solid #999; border-radius: var(--radius); padding: .5rem .45rem; }
+.tour-col.tour-pga { border-top-color: #14532d; }
+.tour-col.tour-champions { border-top-color: #b86200; }
+.tour-col.tour-lpga { border-top-color: #b0236a; }
+.tour-col.tour-nonmember { border-top-color: #555; }
+.col-head { font-size: 1.1rem; margin: .1rem .2rem .5rem; line-height: 1.2; }
+.mini-list { list-style: none; margin: 0; padding: 0; }
+.mini-list li { margin: 0 0 .35rem; }
+button.mini-row { display: block; width: 100%; min-height: 3rem; text-align: left; background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: .4rem .5rem; font-weight: 400; font-size: .95rem; line-height: 1.25; }
+button.mini-row:hover { border-color: var(--green); background: #fbfffc; }
+button.mini-row.mine { border: 3px solid var(--blue); background: #eef3fc; }
+button.mini-row.dim { opacity: .6; }
+.mr-name { display: block; font-weight: 700; }
+.mr-money { display: block; font-weight: 800; font-size: 1.05rem; color: var(--green); }
+.mr-who { display: block; font-size: .8rem; color: var(--blue); font-weight: 700; }
+.mr-who.banned { color: var(--red); }
+.mr-who.mine { color: var(--blue); }
+.modal.wide-modal { max-width: 40rem; max-height: 90vh; overflow: auto; }
+.modal.wide-modal .cards { margin: 0; }
+
 /* ---------- dialog ---------- */
 .modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 1rem; }
 .modal { background: #fff; border-radius: 18px; max-width: 32rem; width: 100%; padding: 1.3rem; border: 4px solid var(--green); }
