@@ -6,9 +6,16 @@
     "end": "2027-08-31"
   },
   "rulesText": "Each person picks 10 golfers. They can come from the PGA Tour, the PGA Tour Champions, the LPGA Tour, or PGA Tour non-members.\n\nRound 1: anyone can be picked. If every person picks the same golfer, he is banned and nobody gets him. Golfers picked in Round 1 are then gone.\n\nRound 2: the same as Round 1.\n\nRounds 3 to 10: each golfer can be picked by only one person. The order for Round 3 is random, then the order flips back and forth each round.\n\nThe Dregs (bonus game): after the teams are picked, everyone picks one more golfer from the ones nobody picked. Best of the worst wins!\n\nYour team earns the official prize money its golfers win, from the first tournament in September to the last tournament in August (the TOUR Championship).\n\nThe team with the most money at the end wins!",
-  "people": [],
+  "people": [
+    {
+      "id": "pmxqmlllk2464",
+      "name": "olives",
+      "golfers": []
+    }
+  ],
   "banned": [],
   "adjustments": [],
   "customGolfers": [],
-  "pastSeasons": []
+  "pastSeasons": [],
+  "teamSize": 10
 }
