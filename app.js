@@ -12,7 +12,7 @@
     saving: false, dirty: false, saveError: null, saveTimer: null, pendingMsg: [],
     undo: [],
     picker: null,           // person id while choosing a golfer for that person
-    golferFilter: "available", golferSort: "money", golferSearch: "",
+    golferFilter: "available", golferSort: "money", golferSearch: "", golferView: "four",
   };
   const ls = {
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -20,6 +20,7 @@
     del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
   };
   const token = () => ls.get(KEY_TOKEN);
+  if (ls.get("golfpool.view") === "one") S.golferView = "one";
   const isOrg = () => !!token() && ls.get(KEY_EDIT) !== "off";
 
   // ------------------------------------------------------------------ helpers
@@ -120,7 +121,7 @@
     L.season.end = L.season.end || "2027-08-31";
     L.teamSize = Number(L.teamSize) || 10;
     for (const k of ["people", "banned", "adjustments", "customGolfers", "pastSeasons"]) if (!Array.isArray(L[k])) L[k] = [];
-    L.people.forEach((p) => { if (!Array.isArray(p.golfers)) p.golfers = []; p.golfers = p.golfers.map(String); });
+    L.people.forEach((p) => { if (!Array.isArray(p.golfers)) p.golfers = []; p.golfers = p.golfers.map(String); p.dreg = p.dreg ? String(p.dreg) : null; });
     L.banned = L.banned.map(String);
     return L;
   }
@@ -201,49 +202,95 @@
   }
 
   // ------------------------------------------------------------------ money math
+  const TOURS = [["pga", "PGA Tour"], ["champions", "PGA Tour Champions"], ["lpga", "LPGA Tour"], ["nonmember", "PGA Tour non-members"]];
+  const TOUR_NAME = Object.fromEntries(TOURS);
+  const TOUR_SHORT = { pga: "PGA Tour", champions: "Champions", lpga: "LPGA", nonmember: "Non-member" };
+  function isoOf(d) {
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function sundayOf(iso) {
+    const d = parseDate(iso);
+    if (!d) return iso;
+    d.setDate(d.getDate() + ((7 - d.getDay()) % 7));
+    return isoOf(d);
+  }
   function seasonWeeks() {
     const { start, end } = S.league.season;
     return S.golf.weeks.filter((w) => w.date >= start && w.date <= end).sort((a, b) => (a.date < b.date ? -1 : 1));
+  }
+  // All tournaments that finished in the same week (PGA Tour, Champions, LPGA) are grouped together.
+  function weekGroups(weeks) {
+    const map = new Map();
+    for (const w of weeks) {
+      const key = sundayOf(w.date);
+      let g = map.get(key);
+      if (!g) { g = { date: key, parts: [], gains: {}, check: [] }; map.set(key, g); }
+      g.parts.push((TOUR_SHORT[w.tour] || "PGA Tour") + ": " + w.label);
+      for (const id in w.gains) g.gains[id] = (g.gains[id] || 0) + w.gains[id];
+      if (w.check) g.check.push(...w.check);
+    }
+    const out = [...map.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+    out.forEach((g) => { g.label = g.parts.join(" · "); });
+    return out;
   }
   function golferInfo(id) {
     const g = S.golf.golfers[id];
     if (g) return g;
     const c = S.league.customGolfers.find((x) => x.id === id);
-    if (c) return { name: c.name, country: "", custom: true };
-    return { name: "Unknown golfer (" + id + ")", country: "" };
+    if (c) return { name: c.name, country: "", custom: true, tour: c.tour || "pga" };
+    return { name: "Unknown golfer (" + id + ")", country: "", tour: "pga" };
   }
-  function computeAll() {
-    const weeks = seasonWeeks();
-    const money = {};                         // golfer id -> pool-season money
-    const paid = {};                          // golfer id -> tournaments with prize money this season
-    for (const w of weeks) for (const id in w.gains) {
-      money[id] = (money[id] || 0) + w.gains[id];
-      if (w.gains[id] > 0) paid[id] = (paid[id] || 0) + 1;
-    }
-    for (const a of S.league.adjustments) money[a.golferId] = (money[a.golferId] || 0) + (Number(a.amount) || 0);
-    const last = weeks[weeks.length - 1] || null;
-    const owners = {};                        // golfer id -> [person]
-    for (const p of S.league.people) for (const id of p.golfers) (owners[id] = owners[id] || []).push(p);
-    const teamOf = (p, src) => p.golfers.reduce((s, id) => s + (src[id] || 0), 0);
-    const rows = S.league.people.map((p) => ({
-      p, total: teamOf(p, money), week: last ? teamOf(p, last.gains) : 0,
-    }));
-    const rank = (list, key) => {
-      const sorted = list.slice().sort((a, b) => b[key] - a[key]);
+  const tourOf = (id) => golferInfo(id).tour || "pga";
+  function calYear(g) {
+    let y = 0;
+    for (const k in g.cal || {}) y = Math.max(y, g.cal[k].year || 0);
+    return y;
+  }
+  function calMoney(g) {             // money this calendar year, all tours together (for sorting only)
+    const y = calYear(g);
+    let t = 0;
+    for (const k in g.cal || {}) if (g.cal[k].year === y) t += g.cal[k].money || 0;
+    return t;
+  }
+  function rankRows(rows, nWeeks, hasLast) {
+    const rank = (key) => {
+      const sorted = rows.slice().sort((a, b) => b[key] - a[key]);
       const out = new Map();
       sorted.forEach((r, i) => out.set(r.p.id, i > 0 && sorted[i - 1][key] === r[key] ? out.get(sorted[i - 1].p.id) : i + 1));
       return out;
     };
     rows.forEach((r) => { r.before = r.total - r.week; });
-    const now = rank(rows, "total"), before = rank(rows, "before");
+    const now = rank("total"), before = rank("before");
     rows.forEach((r) => {
       r.rank = now.get(r.p.id);
       r.tie = rows.filter((x) => x.total === r.total).length > 1;
-      r.move = last && weeks.length > 1 ? before.get(r.p.id) - r.rank : 0;
+      r.move = hasLast && nWeeks > 1 ? before.get(r.p.id) - r.rank : 0;
     });
-    rows.sort((a, b) => a.rank - b.rank || a.p.name.localeCompare(b.p.name));
-    return { weeks, money, paid, last, owners, rows };
+    return rows.sort((a, b) => a.rank - b.rank || a.p.name.localeCompare(b.p.name));
   }
+  function computeAll() {
+    const raw = seasonWeeks();
+    const money = {};                         // golfer id -> money this pool season (Sept–Aug)
+    const paid = {};                          // golfer id -> tournaments with prize money this season
+    for (const w of raw) for (const id in w.gains) {
+      money[id] = (money[id] || 0) + w.gains[id];
+      if (w.gains[id] > 0) paid[id] = (paid[id] || 0) + 1;
+    }
+    for (const a of S.league.adjustments) money[a.golferId] = (money[a.golferId] || 0) + (Number(a.amount) || 0);
+    const weeks = weekGroups(raw);
+    const last = weeks[weeks.length - 1] || null;
+    const owners = {}, dregOwners = {};       // golfer id -> [person]
+    for (const p of S.league.people) {
+      for (const id of p.golfers) (owners[id] = owners[id] || []).push(p);
+      if (p.dreg) (dregOwners[p.dreg] = dregOwners[p.dreg] || []).push(p);
+    }
+    const teamOf = (p, src) => p.golfers.reduce((s, id) => s + (src[id] || 0), 0);
+    const rows = rankRows(S.league.people.map((p) => ({ p, total: teamOf(p, money), week: last ? teamOf(p, last.gains) : 0 })), weeks.length, !!last);
+    const dregRows = rankRows(S.league.people.filter((p) => p.dreg).map((p) => ({
+      p, total: money[p.dreg] || 0, week: last ? last.gains[p.dreg] || 0 : 0 })), weeks.length, !!last);
+    return { weeks, money, paid, last, owners, dregOwners, rows, dregRows };
+  }
+  const isFree = (id, C) => !(C.owners[id] || []).length && !(C.dregOwners[id] || []).length && !S.league.banned.includes(id);
 
   // ------------------------------------------------------------------ organizer: changes + saving
   function change(desc, fn) {
@@ -306,8 +353,10 @@
   const NAV = [
     ["standings", "🏆", "Standings"],
     ["teams", "👥", "Teams"],
+    ["dregs", "🎲", "The Dregs"],
     ["golfers", "⛳", "Golfers"],
     ["weeks", "📅", "Week by Week"],
+    ["past", "📚", "Past Years"],
     ["rules", "📖", "Rules"],
   ];
   function route() {
@@ -323,10 +372,8 @@
     $("season").textContent = S.league ? S.league.season.name + " · " + seasonRange() : "";
     const th = $("through");
     if (S.golf) {
-      const last = seasonWeeks().slice(-1)[0];
-      th.textContent = last
-        ? "Money counted through: " + last.label + " (" + niceDate(last.date) + ")"
-        : "No tournaments counted yet this season";
+      const last = weekGroups(seasonWeeks()).slice(-1)[0];
+      th.textContent = last ? "Money counted through the week of " + niceDate(last.date) : "No tournaments counted yet this season";
     } else th.textContent = "";
     const nav = $("nav");
     nav.textContent = "";
@@ -340,7 +387,7 @@
     const f = $("footer");
     f.textContent = "";
     f.append(
-      h("p", null, "Prize money is the official PGA Tour money list (pgatour.com). It updates by itself each week."),
+      h("p", null, "Prize money comes from the official money lists of the PGA Tour, PGA Tour non-members and PGA Tour Champions (pgatour.com) and the LPGA Tour (lpga.com). It updates by itself every day."),
       S.golf && S.golf.checked ? h("p", null, "Last checked: " + niceDateTime(S.golf.checked)) : null,
       h("p", null, isOrg() ? null : h("a", { href: "#organizer" }, "Organizer sign-in")));
     renderOrgBar();
@@ -360,7 +407,8 @@
     if (!S.league || !S.golf) return;
     renderChrome(r.page);
     const C = computeAll();
-    const pages = { standings: pageStandings, teams: pageTeams, team: pageTeam, golfers: pageGolfers, weeks: pageWeeks, rules: pageRules, organizer: pageOrganizer };
+    const pages = { standings: pageStandings, teams: pageTeams, team: pageTeam, dregs: pageDregs, golfers: pageGolfers,
+      weeks: pageWeeks, past: pagePast, rules: pageRules, organizer: pageOrganizer };
     (pages[r.page] || pageStandings)(app, C, r.arg);
   }
 
@@ -391,10 +439,10 @@
       const best = C.rows.slice().sort((a, b) => b.week - a.week)[0];
       app.append(h("div", { class: "notice" },
         h("p", null, h("strong", null, "Totals count every tournament from " + seasonRange() + ". ")),
-        h("p", null, h("strong", null, "Last tournament: "), C.last.label + " (" + niceDate(C.last.date) + ")"),
+        h("p", null, h("strong", null, "Last week counted (" + niceDate(C.last.date) + "): "), C.last.label),
         best && best.week > 0 ? h("p", null, h("strong", null, "Best week: "), best.p.name + " earned " + fmt$(best.week)) : null));
     }
-    app.append(h("p", { class: "lead no-print" }, "Tap a name to see that person's golfers."));
+    app.append(h("p", { class: "lead no-print" }, "Tap a name to see that person's golfers. The bonus game is on ", h("a", { href: "#dregs" }, "The Dregs"), " page."));
     app.append(h("ol", { class: "board", "aria-label": "Standings" }, C.rows.map((r) => personRow(r, C, true))));
     app.append(h("div", { class: "btn-row" },
       h("button", { class: "light", onclick: () => window.print() }, "🖨 Print the standings"),
@@ -428,15 +476,30 @@
   }
 
   // ------------------------------------------------------------------ page: one team
+  function calLines(g) {
+    const parts = (cal) => {
+      const out = [];
+      const y = calYear({ cal });
+      const fmtWins = (n) => (n || 0) + ((n || 0) === 1 ? " win" : " wins");
+      if (cal.pga && cal.pga.year === y && cal.pga.money) out.push("PGA Tour " + fmt$(cal.pga.money) + " (" + fmtWins(cal.pga.wins) + ", " + (cal.pga.top10 || 0) + " top-10s)");
+      if (cal.nm && cal.nm.year === y && cal.nm.money) out.push("PGA Tour as a non-member " + fmt$(cal.nm.money));
+      if (cal.champions && cal.champions.year === y && cal.champions.money) out.push("Champions " + fmt$(cal.champions.money) + " (" + fmtWins(cal.champions.wins) + ", " + (cal.champions.top10 || 0) + " top-10s)");
+      if (cal.lpga && cal.lpga.year === y && cal.lpga.money) out.push("LPGA " + fmt$(cal.lpga.money) + " in " + (cal.lpga.events || 0) + " events");
+      return out.length ? "Calendar year " + y + " (Jan–Dec, not counted here): " + out.join(" · ") : null;
+    };
+    const lines = [];
+    if (g.cal) lines.push(parts(g.cal));
+    if (g.calPrev) lines.push(parts(g.calPrev));
+    return lines.filter(Boolean);
+  }
+
   function golferCard(id, C, opts) {
     const g = golferInfo(id);
     const m = C.money[id] || 0;
     const wk = C.last ? C.last.gains[id] || 0 : 0;
     const owners = (C.owners[id] || []).filter((p) => !opts.hideOwner || p.id !== opts.hideOwner);
+    const dregs = (C.dregOwners[id] || []).filter((p) => !opts.hideOwner || p.id !== opts.hideOwner);
     const banned = S.league.banned.includes(id);
-    const stats = [];
-    if (g.seasonYear) stats.push("PGA Tour calendar year " + g.seasonYear + " (Jan–Dec, not counted here): " + fmt$(g.seasonMoney) + ", " + (g.wins || 0) + (g.wins === 1 ? " win" : " wins") + ", " + (g.top10 || 0) + " top-10s");
-    if (g.lastSeason && g.lastSeason.year !== g.seasonYear) stats.push("Calendar year " + g.lastSeason.year + ": " + fmt$(g.lastSeason.money) + ", " + g.lastSeason.wins + " wins");
     return h("li", { class: "card" + (banned && !opts.inTeam ? " dim" : "") },
       h("div", { class: "line1" },
         h("span", { class: "gname" }, g.name, g.country ? h("span", { class: "muted small" }, " · " + g.country) : null),
@@ -444,13 +507,21 @@
       h("div", { class: "line2" }, h("strong", null, "Won " + seasonRange()),
         " · paid in " + (C.paid[id] || 0) + (C.paid[id] === 1 ? " tournament" : " tournaments"),
         opts.inTeam && C.last ? " · last week: " + fmt$(wk) : ""),
-      stats.length ? h("div", { class: "line2 muted" }, stats.join(" · ")) : null,
-      (owners.length || banned || (wk && !opts.inTeam) || g.custom) ? h("div", { class: "tags" },
+      calLines(g).map((t) => h("div", { class: "line2 muted" }, t)),
+      h("div", { class: "tags" },
+        h("span", { class: "tag tour-" + (g.tour || "pga") }, TOUR_NAME[g.tour || "pga"]),
         banned ? h("span", { class: "tag banned" }, "⛔ Banned this season") : null,
         owners.length ? h("span", { class: "tag taken" }, (opts.inTeam ? "Also on: " : "On team: ") + owners.map((p) => p.name).join(", ")) : null,
-        wk && !opts.inTeam ? h("span", { class: "tag week" }, "+" + fmt$(wk) + " last week") : null,
-        g.custom ? h("span", { class: "tag" }, "Added by organizer") : null) : null,
+        dregs.length ? h("span", { class: "tag dreg" }, "🎲 Dregs pick: " + dregs.map((p) => p.name).join(", ")) : null,
+        wk && !opts.inTeam ? h("span", { class: "tag week" }, plus$(wk) + " last week") : null,
+        g.custom ? h("span", { class: "tag" }, "Added by organizer") : null),
       opts.actions ? h("div", { class: "acts no-print" }, opts.actions) : null);
+  }
+
+  function startPicker(p, kind) {
+    S.picker = { id: p.id, kind };
+    S.golferFilter = "available"; S.golferSearch = "";
+    go("#golfers");
   }
 
   function pageTeam(app, C, id) {
@@ -470,21 +541,37 @@
     app.append(h("ul", { class: "cards" }, list.map((gid) => golferCard(gid, C, {
       inTeam: true, hideOwner: p.id,
       actions: org ? h("button", { class: "danger small-btn", onclick: async () => {
-        if (await ask("Take " + golferInfo(gid).name + " off " + p.name + "'s team?", "Yes, take him off", "No, keep him", true))
+        if (await ask("Take " + golferInfo(gid).name + " off " + p.name + "'s team?", "Yes, take off", "No, keep", true))
           change("removed " + golferInfo(gid).name + " from " + p.name, (L) => { const q = L.people.find((x) => x.id === p.id); q.golfers = q.golfers.filter((x) => x !== gid); });
       } }, "Take off team") : null,
     }))));
+    if (org) app.append(h("div", { class: "btn-row no-print" }, h("button", { class: "gold", onclick: () => startPicker(p, "team") }, "＋ Add a golfer to " + p.name + "'s team")));
+
+    // The Dregs: a separate bonus game, not added to the team total
+    const dr = C.dregRows.find((x) => x.p.id === p.id);
+    app.append(h("h3", null, "🎲 " + p.name + "'s Dregs pick"), h("p", { class: "muted" }, "The Dregs is a separate bonus game. This money is not added to the team total."));
+    if (p.dreg) {
+      app.append(h("ul", { class: "cards" }, golferCard(p.dreg, C, { inTeam: true, hideOwner: p.id,
+        actions: org ? [
+          h("button", { class: "light small-btn", onclick: () => startPicker(p, "dreg") }, "Change Dregs pick"),
+          h("button", { class: "danger small-btn", onclick: async () => {
+            if (await ask("Remove " + p.name + "'s Dregs pick?", "Yes, remove it", "No", true)) change("removed Dregs pick of " + p.name, (L) => { L.people.find((x) => x.id === p.id).dreg = null; });
+          } }, "Remove Dregs pick")] : null })));
+      if (dr) app.append(h("p", { class: "lead" }, ordinal(dr.rank) + " place in The Dregs" + (dr.tie ? " (tie)" : "")));
+    } else {
+      app.append(h("div", { class: "notice" }, "No Dregs pick yet."));
+      if (org) app.append(h("div", { class: "btn-row no-print" }, h("button", { class: "gold", onclick: () => startPicker(p, "dreg") }, "🎲 Choose " + p.name + "'s Dregs pick")));
+    }
 
     if (org) {
-      app.append(h("fieldset", { class: "no-print" }, h("legend", null, "Organizer: change this team"),
+      app.append(h("fieldset", { class: "no-print" }, h("legend", null, "Organizer: this person"),
         h("div", { class: "btn-row" },
-          h("button", { class: "gold", onclick: () => { S.picker = p.id; S.golferFilter = "available"; S.golferSearch = ""; go("#golfers"); } }, "＋ Add a golfer to " + p.name),
           h("button", { class: "light", onclick: async () => {
             const name = await askText("Type the new name:", p.name, "Save name");
             if (name && name !== p.name) change("renamed " + p.name + " to " + name, (L) => { L.people.find((x) => x.id === p.id).name = name; });
           } }, "✎ Change name"),
           h("button", { class: "danger", onclick: async () => {
-            if (await ask("Remove " + p.name + " and their whole team from the pool?", "Yes, remove " + p.name, "No, keep", true)) {
+            if (await ask("Remove " + p.name + ", their whole team and their Dregs pick from the pool?", "Yes, remove " + p.name, "No, keep", true)) {
               change("removed person " + p.name, (L) => { L.people = L.people.filter((x) => x.id !== p.id); });
               go("#standings");
             }
@@ -492,10 +579,10 @@
     }
 
     if (C.weeks.length) {
-      app.append(h("h3", null, "Week by week"));
+      app.append(h("h3", null, "Week by week (team)"));
       const rowsW = C.weeks.slice().reverse().map((w) => {
         const amt = p.golfers.reduce((s, gid) => s + (w.gains[gid] || 0), 0);
-        return h("tr", null, h("td", null, niceDate(w.date), h("br"), h("span", { class: "muted small" }, w.label)), h("td", { class: "r num" }, fmt$(amt)));
+        return h("tr", null, h("td", null, "Week of " + niceDate(w.date), h("br"), h("span", { class: "muted small" }, w.label)), h("td", { class: "r num" }, fmt$(amt)));
       });
       app.append(h("table", { class: "simple" }, h("tbody", null, rowsW)));
     }
@@ -504,80 +591,124 @@
   // ------------------------------------------------------------------ page: golfers
   function pageGolfers(app, C) {
     const org = isOrg();
-    const pickFor = org && S.picker ? S.league.people.find((p) => p.id === S.picker) : null;
+    const pickFor = org && S.picker ? S.league.people.find((p) => p.id === S.picker.id) : null;
     if (!pickFor) S.picker = null;
+    const kind = S.picker ? S.picker.kind : null;
     app.append(h("h2", null, "⛳ Golfers"));
     if (pickFor) {
       app.append(h("div", { class: "picker-banner no-print" },
-        h("span", null, "Choosing a golfer for ", h("u", null, pickFor.name), " (" + pickFor.golfers.length + " of " + S.league.teamSize + ")"),
-        h("button", { class: "light small-btn", onclick: () => { const id = S.picker; S.picker = null; go("#team/" + encodeURIComponent(id)); } }, "✔ Done")));
+        h("span", null, kind === "dreg"
+          ? ["🎲 Choosing the Dregs pick for ", h("u", null, pickFor.name)]
+          : ["Choosing golfers for ", h("u", null, pickFor.name), " (" + pickFor.golfers.length + " of " + S.league.teamSize + ")"]),
+        h("button", { class: "light small-btn", onclick: () => { const id = S.picker.id; S.picker = null; go("#team/" + encodeURIComponent(id)); } }, "✔ Done")));
     } else {
-      app.append(h("p", { class: "lead" }, "Every PGA Tour golfer. The big number is what he has won " + seasonRange() + "."));
+      app.append(h("p", { class: "lead" }, "Golfers from the PGA Tour, PGA Tour Champions, LPGA Tour and PGA Tour non-members. The big number is what each has won " + seasonRange() + "."));
     }
 
     const ids = new Set([...Object.keys(S.golf.golfers), ...S.league.customGolfers.map((c) => c.id), ...Object.keys(C.money)]);
     const all = [...ids].map((id) => ({ id, g: golferInfo(id), m: C.money[id] || 0 }));
-    const isAvail = (x) => !(C.owners[x.id] || []).length && !S.league.banned.includes(x.id);
 
     const search = h("input", { type: "search", id: "gsearch", placeholder: "Type part of a name…", value: S.golferSearch, autocomplete: "off" });
     const resultsBox = h("div");
-    const filterBtns = h("div", { class: "seg", role: "group", "aria-label": "Which golfers to show" });
-    const sortBtns = h("div", { class: "seg", role: "group", "aria-label": "Order" });
-    const mk = (box, key, opts) => {
-      box.textContent = "";
-      for (const [val, label] of opts) box.appendChild(h("button", { "aria-pressed": S[key] === val ? "true" : "false", onclick: () => { S[key] = val; draw(); mk(box, key, opts); } }, label));
+    const seg = (key, opts, label, onPick) => {
+      const box = h("div", { class: "seg", role: "group", "aria-label": label });
+      const draw1 = () => {
+        box.textContent = "";
+        for (const [val, text] of opts) box.appendChild(h("button", { "aria-pressed": S[key] === val ? "true" : "false",
+          onclick: () => { S[key] = val; if (onPick) onPick(val); draw1(); draw(); } }, text));
+      };
+      draw1();
+      return box;
     };
     const filterOpts = [["available", "Not picked yet"], ["all", "All golfers"], ["taken", "Already picked"]];
     if (S.league.banned.length) filterOpts.push(["banned", "Banned"]);
-    mk(filterBtns, "golferFilter", filterOpts);
-    mk(sortBtns, "golferSort", [["money", "Most money " + seasonRange()], ["season", "Most money calendar year " + (Object.values(S.golf.golfers)[0] || {}).seasonYear], ["name", "A to Z"]]);
+    const sortOpts = [["money", "Most money " + seasonRange()], ["season", "Most money this calendar year"], ["name", "A to Z"]];
 
-    function draw() {
+    function filtered() {
       const q = norm(S.golferSearch);
       let list = all.filter((x) => !q || norm(x.g.name).includes(q));
-      if (S.golferFilter === "available") list = list.filter(isAvail);
-      else if (S.golferFilter === "taken") list = list.filter((x) => (C.owners[x.id] || []).length);
+      if (S.golferFilter === "available") list = list.filter((x) => isFree(x.id, C));
+      else if (S.golferFilter === "taken") list = list.filter((x) => (C.owners[x.id] || []).length || (C.dregOwners[x.id] || []).length);
       else if (S.golferFilter === "banned") list = list.filter((x) => S.league.banned.includes(x.id));
       if (S.golferSort === "name") list.sort((a, b) => a.g.name.localeCompare(b.g.name));
-      else if (S.golferSort === "season") list.sort((a, b) => (b.g.seasonMoney || 0) - (a.g.seasonMoney || 0) || b.m - a.m);
-      else list.sort((a, b) => b.m - a.m || (b.g.seasonMoney || 0) - (a.g.seasonMoney || 0) || a.g.name.localeCompare(b.g.name));
+      else if (S.golferSort === "season") list.sort((a, b) => calMoney(b.g) - calMoney(a.g) || b.m - a.m);
+      else list.sort((a, b) => b.m - a.m || calMoney(b.g) - calMoney(a.g) || a.g.name.localeCompare(b.g.name));
+      return list;
+    }
+    const cards = (list, max) => h("ul", { class: "cards" }, list.slice(0, max).map((x) => golferCard(x.id, C, { actions: org ? golferActions(x.id, C, pickFor, kind) : null })));
+
+    function draw() {
+      const list = filtered();
       resultsBox.textContent = "";
-      resultsBox.append(h("p", { class: "muted", role: "status" }, "Showing " + list.length + " golfer" + (list.length === 1 ? "" : "s") + "."));
+      const q = norm(S.golferSearch);
+      if (S.golferView === "four") {
+        const groups = TOURS.map(([t, name]) => ({ t, name, list: list.filter((x) => (x.g.tour || "pga") === t) }));
+        resultsBox.append(h("p", { class: "muted", role: "status" }, "Showing " + list.length + (list.length === 1 ? " golfer" : " golfers") + " in four lists. Tap a list name to jump to it:"),
+          h("div", { class: "btn-row no-print" }, groups.map((gr) => h("button", { class: "light small-btn",
+            onclick: () => { const el = document.getElementById("list-" + gr.t); if (el) el.scrollIntoView({ behavior: "smooth" }); } },
+            gr.name + " (" + gr.list.length + ")"))));
+        for (const gr of groups) {
+          resultsBox.append(h("h3", { id: "list-" + gr.t, class: "list-head tour-" + gr.t }, gr.name + " — " + gr.list.length + " golfer" + (gr.list.length === 1 ? "" : "s")));
+          if (!gr.list.length) resultsBox.append(h("p", { class: "muted" }, "None to show."));
+          else resultsBox.append(cards(gr.list, q ? 300 : 150));
+          if (gr.list.length > (q ? 300 : 150)) resultsBox.append(h("p", { class: "muted" }, "Type a name above to find more golfers on this list."));
+        }
+      } else {
+        resultsBox.append(h("p", { class: "muted", role: "status" }, "Showing " + list.length + (list.length === 1 ? " golfer" : " golfers") + " from all tours in one list."));
+        resultsBox.append(cards(list, 300));
+        if (list.length > 300) resultsBox.append(h("p", { class: "muted" }, "Type a name above to find more golfers."));
+      }
       if (q && S.golferFilter !== "all") {
         const hidden = all.filter((x) => norm(x.g.name).includes(q)).length - list.length;
-        if (hidden > 0) resultsBox.append(h("div", { class: "notice warn" },
+        if (hidden > 0) resultsBox.prepend(h("div", { class: "notice warn" },
           h("p", null, hidden + (hidden === 1 ? " other golfer matches" : " other golfers match") + " “" + S.golferSearch + "” but " + (hidden === 1 ? "is" : "are") + " not shown here."),
           h("button", { onclick: () => { S.golferFilter = "all"; render(); } }, "Show all golfers")));
       }
-      const shown = list.slice(0, 300);
-      resultsBox.append(h("ul", { class: "cards" }, shown.map((x) => golferCard(x.id, C, { actions: org ? golferActions(x.id, C, pickFor) : null }))));
-      if (list.length > shown.length) resultsBox.append(h("p", { class: "muted" }, "Type a name above to find more golfers."));
     }
     search.addEventListener("input", () => { S.golferSearch = search.value; draw(); });
 
     app.append(
+      h("p", { class: "small muted", style: "margin-top:.6rem" }, "How to show the golfers:"),
+      seg("golferView", [["one", "📋 One long list — all tours mixed"], ["four", "🗂 Four lists — one for each tour"]], "How to show the golfers",
+        (v) => ls.set("golfpool.view", v)),
       h("label", { class: "big", for: "gsearch" }, "🔎 Find a golfer"), search,
-      h("p", { class: "small muted", style: "margin-top:1rem" }, "Show:"), filterBtns,
-      h("p", { class: "small muted" }, "Order:"), sortBtns);
-    if (org && !pickFor) app.append(h("div", { class: "btn-row no-print" }, h("button", { class: "light", onclick: addCustomGolfer }, "＋ Add a golfer who is not on this list")));
+      h("p", { class: "small muted", style: "margin-top:1rem" }, "Show:"), seg("golferFilter", filterOpts, "Which golfers to show"),
+      h("p", { class: "small muted" }, "Order:"), seg("golferSort", sortOpts, "Order"));
+    if (org && !pickFor) app.append(h("div", { class: "btn-row no-print" }, h("button", { class: "light", onclick: addCustomGolfer }, "＋ Add a golfer who is not on these lists")));
     app.append(resultsBox);
     draw();
   }
 
-  function golferActions(id, C, pickFor) {
+  function golferActions(id, C, pickFor, kind) {
     const name = golferInfo(id).name;
     const banned = S.league.banned.includes(id);
+    const owners = C.owners[id] || [], dregs = C.dregOwners[id] || [];
     const acts = [];
-    if (pickFor) {
+    if (pickFor && kind === "dreg") {
+      if (pickFor.dreg === id) {
+        acts.push(h("button", { class: "danger small-btn", onclick: () => change("removed Dregs pick of " + pickFor.name, (L) => { L.people.find((x) => x.id === pickFor.id).dreg = null; }) },
+          "✔ " + pickFor.name + "'s Dregs pick — remove"));
+      } else {
+        acts.push(h("button", { class: "small-btn", onclick: async () => {
+          if (owners.length && !(await ask(name + " is on " + owners.map((p) => p.name).join(", ") + "'s team. The Dregs are meant to be golfers nobody picked. Use him anyway?", "Yes, use him", "No"))) return;
+          if (dregs.length && !(await ask(name + " is already " + dregs.map((p) => p.name).join(", ") + "'s Dregs pick. Give him to " + pickFor.name + " too?", "Yes", "No"))) return;
+          if (banned && !(await ask(name + " is banned this season. Use him anyway?", "Yes, use him", "No"))) return;
+          if (pickFor.dreg && !(await ask(pickFor.name + "'s Dregs pick is " + golferInfo(pickFor.dreg).name + ". Change it to " + name + "?", "Yes, change it", "No"))) return;
+          change(pickFor.name + " Dregs pick " + name, (L) => { L.people.find((x) => x.id === pickFor.id).dreg = id; });
+          toast(name + " is " + pickFor.name + "'s Dregs pick.");
+          S.picker = null; go("#dregs");
+        } }, "🎲 Make him " + pickFor.name + "'s Dregs pick"));
+      }
+    } else if (pickFor) {
       if (pickFor.golfers.includes(id)) {
         acts.push(h("button", { class: "danger small-btn", onclick: () => change("removed " + name + " from " + pickFor.name, (L) => {
           const q = L.people.find((x) => x.id === pickFor.id); q.golfers = q.golfers.filter((x) => x !== id);
         }) }, "✔ On " + pickFor.name + "'s team — take off"));
       } else {
         acts.push(h("button", { class: "small-btn", onclick: async () => {
-          const owners = C.owners[id] || [];
           if (banned && !(await ask(name + " is banned this season. Add him anyway?", "Yes, add him", "No"))) return;
           if (owners.length && !(await ask(name + " is already on " + owners.map((p) => p.name).join(", ") + "'s team. Add him to " + pickFor.name + "'s team too?", "Yes, add him", "No"))) return;
+          if (dregs.length && !(await ask(name + " is " + dregs.map((p) => p.name).join(", ") + "'s Dregs pick. Add him to " + pickFor.name + "'s team anyway?", "Yes, add him", "No"))) return;
           if (pickFor.golfers.length >= S.league.teamSize && !(await ask(pickFor.name + " already has " + pickFor.golfers.length + " golfers. Add another one anyway?", "Yes, add him", "No"))) return;
           change("added " + name + " to " + pickFor.name, (L) => L.people.find((x) => x.id === pickFor.id).golfers.push(id));
           toast(name + " added to " + pickFor.name + "'s team.");
@@ -587,7 +718,7 @@
       acts.push(h("button", { class: "light small-btn", onclick: () => change((banned ? "unbanned " : "banned ") + name, (L) => {
         L.banned = banned ? L.banned.filter((x) => x !== id) : L.banned.concat(id);
       }) }, banned ? "Un-ban" : "⛔ Ban this golfer"));
-      acts.push(h("button", { class: "light small-btn", onclick: () => fixMoney(id) }, "✎ Fix his money"));
+      acts.push(h("button", { class: "light small-btn", onclick: () => fixMoney(id) }, "✎ Fix money"));
     }
     return acts;
   }
@@ -613,26 +744,34 @@
 
   // ------------------------------------------------------------------ page: week by week
   function pageWeeks(app, C) {
-    app.append(h("h2", null, "📅 Week by Week"), h("p", { class: "lead" }, "Money each team made at each tournament. Newest first."));
+    app.append(h("h2", null, "📅 Week by Week"), h("p", { class: "lead" }, "Money each team made each week, from every tour. Newest first."));
+    if (isOrg() && S.golf.problems && S.golf.problems.length) app.append(h("div", { class: "notice warn" }, "Organizer note — the last money update had a problem: " + S.golf.problems.join("; ")));
     if (!C.weeks.length) { app.append(h("div", { class: "notice" }, "No tournaments have been counted yet this season.")); return; }
     C.weeks.slice().reverse().forEach((w, i) => {
-      const people = C.rows.map((r) => ({ p: r.p, amt: r.p.golfers.reduce((s, id) => s + (w.gains[id] || 0), 0) }))
-        .sort((a, b) => b.amt - a.amt || a.p.name.localeCompare(b.p.name));
-      const golfers = Object.keys(w.gains).filter((id) => (C.owners[id] || []).length)
+      const sumFor = (p) => p.golfers.reduce((s, id) => s + (w.gains[id] || 0), 0);
+      const people = C.rows.map((r) => ({ p: r.p, amt: sumFor(r.p) })).sort((a, b) => b.amt - a.amt || a.p.name.localeCompare(b.p.name));
+      const dregs = C.dregRows.map((r) => ({ p: r.p, amt: w.gains[r.p.dreg] || 0 })).filter((x) => x.amt).sort((a, b) => b.amt - a.amt);
+      const golfers = Object.keys(w.gains).filter((id) => (C.owners[id] || []).length || (C.dregOwners[id] || []).length)
         .sort((a, b) => w.gains[b] - w.gains[a]);
       const body = h("div", { class: "body" });
+      body.append(h("ul", { class: "small", style: "margin-top:0" }, w.parts.map((t) => h("li", null, t))));
       if (people.length) {
         body.append(h("h3", null, "Teams"), h("table", { class: "simple" }, h("tbody", null, people.map((x) =>
           h("tr", null, h("td", null, x.p.name), h("td", { class: "r num" }, fmt$(x.amt)))))));
       }
+      if (dregs.length) {
+        body.append(h("h3", null, "🎲 The Dregs"), h("table", { class: "simple" }, h("tbody", null, dregs.map((x) =>
+          h("tr", null, h("td", null, x.p.name, h("br"), h("span", { class: "muted small" }, golferInfo(x.p.dreg).name)), h("td", { class: "r num" }, fmt$(x.amt)))))));
+      }
       if (golfers.length) {
         body.append(h("h3", null, "Picked golfers who made money"), h("table", { class: "simple" }, h("tbody", null, golfers.map((id) =>
-          h("tr", null, h("td", null, golferInfo(id).name, h("br"), h("span", { class: "muted small" }, (C.owners[id] || []).map((p) => p.name).join(", "))),
+          h("tr", null, h("td", null, golferInfo(id).name, h("br"), h("span", { class: "muted small" },
+            [...(C.owners[id] || []).map((p) => p.name), ...(C.dregOwners[id] || []).map((p) => p.name + " (Dregs)")].join(", "))),
             h("td", { class: "r num" }, fmt$(w.gains[id])))))));
       } else body.append(h("p", { class: "muted" }, "None of the picked golfers made money this week."));
-      if (isOrg() && w.check && w.check.length) body.append(h("div", { class: "notice warn" }, "Organizer note: these golfers were new to the money list this week, so their amount might include earlier money. Please check: " + w.check.join(", ")));
+      if (isOrg() && w.check.length) body.append(h("div", { class: "notice warn" }, "Organizer note: these golfers were new to a money list this week, so their amount might include earlier money. Please check: " + w.check.join(", ")));
       app.append(h("details", { class: "week", open: i === 0 ? true : null },
-        h("summary", null, h("span", null, niceDate(w.date), h("br"), h("span", { class: "small muted" }, w.label))), body));
+        h("summary", null, h("span", null, "Week of " + niceDate(w.date), h("br"), h("span", { class: "small muted" }, w.parts.length + (w.parts.length === 1 ? " tournament" : " tournaments")))), body));
     });
   }
 
@@ -644,15 +783,74 @@
     text.split(/\n\s*\n/).forEach((para) => box.append(h("p", { style: "font-size:1.1rem" }, para.trim())));
     app.append(box);
     app.append(h("h3", null, "How the money is counted"),
-      h("p", null, "Each golfer earns the official PGA Tour prize money he wins at tournaments between " + niceDate(S.league.season.start, true) + " and " + niceDate(S.league.season.end, true) + ". A team's total is all of its golfers' money added together."),
-      h("p", null, "The website checks the PGA Tour money list every day and adds new money by itself after each tournament."));
-    if (S.league.pastSeasons.length) {
-      app.append(h("h3", null, "Past winners"));
-      app.append(h("table", { class: "simple" }, h("tbody", null, S.league.pastSeasons.slice().reverse().map((s) => {
-        const w = (s.standings || [])[0];
-        return h("tr", null, h("td", null, s.name || ""), h("td", null, w ? w.name : ""), h("td", { class: "r num" }, w ? fmt$(w.total) : ""));
-      }))));
+      h("p", null, "Each golfer earns the official prize money he or she wins at tournaments between " + niceDate(S.league.season.start, true) + " and " + niceDate(S.league.season.end, true) + "."),
+      h("ul", null,
+        h("li", null, "PGA Tour: official PGA Tour events (the ones that give FedExCup points), for members and non-members."),
+        h("li", null, "PGA Tour Champions: official Champions tour events."),
+        h("li", null, "LPGA Tour: official LPGA events."),
+        h("li", null, "A golfer who plays on more than one tour earns money from each of them.")),
+      h("p", null, "A team's total is all of its golfers' money added together. The Dregs is a separate bonus game and is not added to the team total."),
+      h("p", null, "The website checks the money lists every day and adds new money by itself after each tournament."),
+      h("p", null, "Results from earlier years are on the ", h("a", { href: "#past" }, "Past Years"), " page."));
+  }
+
+  // ------------------------------------------------------------------ page: the dregs
+  function pageDregs(app, C) {
+    app.append(h("h2", null, "🎲 The Dregs"),
+      h("p", { class: "lead" }, "The bonus game! After the teams are picked, everyone chooses one more golfer from the ones nobody picked. Best of the worst wins. Money counts " + seasonRange() + "."));
+    if (!S.league.people.length) { app.append(h("div", { class: "notice" }, "No one has been entered yet.")); return; }
+    if (!C.dregRows.length) app.append(h("div", { class: "notice" }, "No Dregs picks yet."));
+    else {
+      app.append(h("ol", { class: "board", "aria-label": "The Dregs standings" }, C.dregRows.map((r) => {
+        const g = golferInfo(r.p.dreg);
+        const medal = r.rank === 1 ? "🥇" : r.rank === 2 ? "🥈" : r.rank === 3 ? "🥉" : "";
+        return h("li", { class: r.rank === 1 && r.total > 0 ? "first" : null },
+          h("button", { class: "row-btn", onclick: () => go("#team/" + encodeURIComponent(r.p.id)) },
+            h("span", { class: "place num" }, medal ? h("span", { "aria-hidden": "true" }, medal) : null, h("span", null, ordinal(r.rank)), r.tie ? h("small", null, "tie") : null),
+            h("span", { class: "who" }, r.p.name, h("span", { class: "sub" }, "🎲 " + g.name + " · " + TOUR_NAME[g.tour || "pga"])),
+            h("span", { class: "total num" }, fmt$(r.total), C.last ? h("span", { class: "sub" }, (r.week ? plus$(r.week) : "$0") + " last week") : null)));
+      })));
     }
+    const missing = S.league.people.filter((p) => !p.dreg).sort((a, b) => a.name.localeCompare(b.name));
+    if (missing.length) {
+      app.append(h("h3", null, "Still to pick (" + missing.length + ")"));
+      if (isOrg()) app.append(h("div", { class: "btn-row no-print" }, missing.map((p) => h("button", { class: "gold", onclick: () => startPicker(p, "dreg") }, "🎲 Choose for " + p.name))));
+      else app.append(h("p", null, missing.map((p) => p.name).join(", ")));
+    }
+    if (C.dregRows.length) app.append(h("div", { class: "btn-row" }, h("button", { class: "light", onclick: () => window.print() }, "🖨 Print The Dregs")));
+  }
+
+  // ------------------------------------------------------------------ page: past years
+  function pagePast(app, C) {
+    app.append(h("h2", null, "📚 Past Years"));
+    const past = S.league.pastSeasons;
+    if (isOrg()) app.append(h("div", { class: "btn-row no-print" }, h("button", { class: "danger", onclick: () => archiveGame(C) }, "📦 Archive this year's game…")));
+    if (!past.length) {
+      app.append(h("div", { class: "notice" }, "Nothing has been archived yet. At the end of each season the organizer taps “Archive this year's game”, and the final results are kept here for everyone to see."));
+      return;
+    }
+    app.append(h("p", { class: "lead" }, "Final results of earlier seasons. Tap a year to open it."));
+    past.slice().reverse().forEach((s, i) => {
+      const st = s.standings || [], dr = s.dregs || [];
+      const body = h("div", { class: "body" });
+      body.append(h("p", { class: "muted" }, "Money counted " + niceDate(s.start, true) + " to " + niceDate(s.end, true) + (s.archivedOn ? " · archived " + niceDate(s.archivedOn, true) : "")));
+      if (st.length) body.append(h("h3", null, "🏆 Final standings"), h("table", { class: "simple" }, h("tbody", null, st.map((r, k) =>
+        h("tr", null, h("td", null, (k + 1) + ". " + r.name), h("td", { class: "r num" }, fmt$(r.total)))))));
+      if (dr.length) body.append(h("h3", null, "🎲 The Dregs"), h("table", { class: "simple" }, h("tbody", null, dr.map((r, k) =>
+        h("tr", null, h("td", null, (k + 1) + ". " + r.name, h("br"), h("span", { class: "muted small" }, r.golfer || "")), h("td", { class: "r num" }, fmt$(r.total)))))));
+      if (st.some((r) => (r.golfers || []).length)) {
+        body.append(h("h3", null, "Teams"));
+        for (const r of st) body.append(h("p", null, h("strong", null, r.name + ": "),
+          (r.golfers || []).map((x) => typeof x === "string" ? x : x.name + " (" + fmt$(x.money) + ")").join(", ")));
+      }
+      if (isOrg()) body.append(h("div", { class: "btn-row no-print" }, h("button", { class: "danger small-btn", onclick: async () => {
+        if (await ask("Delete the archived " + (s.name || "season") + " for good?", "Yes, delete it", "No, keep it", true))
+          change("deleted archive " + s.name, (L) => { const k = L.pastSeasons.length - 1 - i; L.pastSeasons = L.pastSeasons.filter((x, j) => j !== k); });
+      } }, "Delete this archived year")));
+      const winner = st[0];
+      app.append(h("details", { class: "week", open: i === 0 ? true : null },
+        h("summary", null, h("span", null, s.name || "Season", h("br"), h("span", { class: "small muted" }, winner ? "Winner: " + winner.name + " · " + fmt$(winner.total) : ""))), body));
+    });
   }
 
   // ------------------------------------------------------------------ page: organizer
@@ -706,10 +904,11 @@
           if (await ask("Delete this money fix?", "Yes, delete it", "No", true)) change("deleted money fix", (L) => { L.adjustments = L.adjustments.filter((x) => x.id !== a.id); });
         } }, "Delete")))))) : h("p", { class: "muted" }, "No money fixes.")));
 
-    // new season
-    app.append(h("fieldset", null, h("legend", null, "Start a new season"),
-      h("p", null, "When this season is over: this saves the final standings to “Past winners”, keeps everyone's names, empties every team, and moves the dates ahead one year."),
-      h("button", { class: "danger", onclick: () => startNewSeason(C) }, "Start a new season…")));
+    // archive
+    app.append(h("fieldset", null, h("legend", null, "📦 Archive this year's game"),
+      h("p", null, "When the season is over (after the last tournament in August): this saves the final standings, every team and The Dregs to the “Past Years” page. Then it keeps everyone's names, empties every team and Dregs pick, and moves the dates ahead one year so you can play again in September."),
+      h("button", { class: "danger", onclick: () => archiveGame(C) }, "📦 Archive this year's game…")));
+    if (S.golf.problems && S.golf.problems.length) app.append(h("div", { class: "notice warn" }, "Note: the last money update had a problem: " + S.golf.problems.join("; ") + ". If it keeps happening, ask Harling."));
 
     // device
     app.append(h("fieldset", null, h("legend", null, "This device"),
@@ -724,20 +923,22 @@
       h("p", { class: "small muted" }, "Saving to: github.com/" + repoName())));
   }
 
-  async function startNewSeason(C) {
-    if (!(await ask("Start a new season? Every team will be emptied (names stay). The final standings are saved under Past winners.", "Yes, start a new season", "No, go back", true))) return;
+  async function archiveGame(C) {
     const s = S.league.season;
+    if (!(await ask("Archive the " + (s.name || "season") + "? The final standings, every team and The Dregs are saved on the Past Years page. Then every team and Dregs pick is emptied (names stay) and the dates move ahead one year, ready for September.", "Yes, archive it", "No, go back", true))) return;
     const bump = (iso) => { const [y, m, d] = iso.split("-"); return (Number(y) + 1) + "-" + m + "-" + d; };
     const ny = Number(s.start.slice(0, 4)) + 1;
-    change("new season", (L) => {
-      L.pastSeasons.push({ name: s.name, start: s.start, end: s.end,
-        standings: C.rows.map((r) => ({ name: r.p.name, total: r.total, golfers: r.p.golfers.map((id) => golferInfo(id).name) })) });
-      L.people.forEach((p) => { p.golfers = []; });
+    change("archived " + s.name, (L) => {
+      L.pastSeasons.push({ name: s.name, start: s.start, end: s.end, archivedOn: isoOf(new Date()),
+        standings: C.rows.map((r) => ({ name: r.p.name, total: r.total,
+          golfers: r.p.golfers.map((id) => ({ name: golferInfo(id).name, tour: tourOf(id), money: C.money[id] || 0 })).sort((a, b) => b.money - a.money) })),
+        dregs: C.dregRows.map((r) => ({ name: r.p.name, golfer: golferInfo(r.p.dreg).name, total: r.total })) });
+      L.people.forEach((p) => { p.golfers = []; p.dreg = null; });
       L.banned = []; L.adjustments = []; L.customGolfers = [];
       L.season = { name: ny + "–" + (ny + 1) + " Season", start: bump(s.start), end: bump(s.end) };
     });
-    toast("New season started.");
-    go("#standings");
+    toast("Archived. Ready for a new season.");
+    go("#past");
   }
 
   function downloadBackup() {

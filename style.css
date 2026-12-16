@@ -44,7 +44,7 @@ body {
 /* ---------- main navigation (big buttons) ---------- */
 nav.main {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(7.6rem, 1fr));
   gap: .5rem;
   padding: .75rem;
   max-width: 62rem;
@@ -180,6 +180,16 @@ button.small-btn { min-height: 2.7rem; font-size: .95rem; padding: .35rem .8rem;
 .tag.taken { background: #e8eefb; color: var(--blue); }
 .tag.banned { background: var(--red-soft); color: var(--red); }
 .tag.week { background: var(--green-soft); color: var(--green); }
+.tag.dreg { background: #f3e8ff; color: #5b2a86; }
+.tag.tour-pga { background: #e7f3eb; color: #14532d; }
+.tag.tour-champions { background: #fff1e0; color: #7a3e00; }
+.tag.tour-lpga { background: #fde7f1; color: #8a1650; }
+.tag.tour-nonmember { background: #eceff3; color: #333; }
+h3.list-head { margin-top: 1.6rem; padding: .5rem .8rem; border-radius: 10px; border-left: 8px solid #999; background: #f4f2ec; scroll-margin-top: 4rem; }
+h3.list-head.tour-pga { border-color: #14532d; }
+h3.list-head.tour-champions { border-color: #b86200; }
+h3.list-head.tour-lpga { border-color: #b0236a; }
+h3.list-head.tour-nonmember { border-color: #555; }
 .card .acts { margin-top: .6rem; display: flex; flex-wrap: wrap; gap: .5rem; }
 .card.dim { opacity: .7; }
 
