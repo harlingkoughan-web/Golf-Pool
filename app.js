@@ -65,6 +65,11 @@
     if (isNaN(d)) return "";
     return d.toLocaleDateString("en-CA", { weekday: "long", month: "long", day: "numeric" });
   }
+  function monthYear(iso) {
+    const d = parseDate(iso);
+    return d ? d.toLocaleDateString("en-CA", { month: "short", year: "numeric" }).replace(".", "") : "";
+  }
+  const seasonRange = () => monthYear(S.league.season.start) + " – " + monthYear(S.league.season.end);
   const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   function toast(msg) {
@@ -210,7 +215,11 @@
   function computeAll() {
     const weeks = seasonWeeks();
     const money = {};                         // golfer id -> pool-season money
-    for (const w of weeks) for (const id in w.gains) money[id] = (money[id] || 0) + w.gains[id];
+    const paid = {};                          // golfer id -> tournaments with prize money this season
+    for (const w of weeks) for (const id in w.gains) {
+      money[id] = (money[id] || 0) + w.gains[id];
+      if (w.gains[id] > 0) paid[id] = (paid[id] || 0) + 1;
+    }
     for (const a of S.league.adjustments) money[a.golferId] = (money[a.golferId] || 0) + (Number(a.amount) || 0);
     const last = weeks[weeks.length - 1] || null;
     const owners = {};                        // golfer id -> [person]
@@ -233,7 +242,7 @@
       r.move = last && weeks.length > 1 ? before.get(r.p.id) - r.rank : 0;
     });
     rows.sort((a, b) => a.rank - b.rank || a.p.name.localeCompare(b.p.name));
-    return { weeks, money, last, owners, rows };
+    return { weeks, money, paid, last, owners, rows };
   }
 
   // ------------------------------------------------------------------ organizer: changes + saving
@@ -311,7 +320,7 @@
   function renderChrome(page) {
     document.title = S.league ? S.league.title : "Golf Pool";
     $("title").textContent = S.league ? S.league.title : "Golf Pool";
-    $("season").textContent = S.league ? S.league.season.name : "";
+    $("season").textContent = S.league ? S.league.season.name + " · " + seasonRange() : "";
     const th = $("through");
     if (S.golf) {
       const last = seasonWeeks().slice(-1)[0];
@@ -381,6 +390,7 @@
     if (C.last) {
       const best = C.rows.slice().sort((a, b) => b.week - a.week)[0];
       app.append(h("div", { class: "notice" },
+        h("p", null, h("strong", null, "Totals count every tournament from " + seasonRange() + ". ")),
         h("p", null, h("strong", null, "Last tournament: "), C.last.label + " (" + niceDate(C.last.date) + ")"),
         best && best.week > 0 ? h("p", null, h("strong", null, "Best week: "), best.p.name + " earned " + fmt$(best.week)) : null));
     }
@@ -425,13 +435,15 @@
     const owners = (C.owners[id] || []).filter((p) => !opts.hideOwner || p.id !== opts.hideOwner);
     const banned = S.league.banned.includes(id);
     const stats = [];
-    if (g.seasonYear) stats.push(g.seasonYear + " PGA Tour: " + fmt$(g.seasonMoney) + ", " + (g.wins || 0) + (g.wins === 1 ? " win" : " wins") + ", " + (g.top10 || 0) + " top-10s");
-    if (g.lastSeason && g.lastSeason.year !== g.seasonYear) stats.push(g.lastSeason.year + ": " + fmt$(g.lastSeason.money) + ", " + g.lastSeason.wins + " wins");
+    if (g.seasonYear) stats.push("PGA Tour calendar year " + g.seasonYear + " (Jan–Dec, not counted here): " + fmt$(g.seasonMoney) + ", " + (g.wins || 0) + (g.wins === 1 ? " win" : " wins") + ", " + (g.top10 || 0) + " top-10s");
+    if (g.lastSeason && g.lastSeason.year !== g.seasonYear) stats.push("Calendar year " + g.lastSeason.year + ": " + fmt$(g.lastSeason.money) + ", " + g.lastSeason.wins + " wins");
     return h("li", { class: "card" + (banned && !opts.inTeam ? " dim" : "") },
       h("div", { class: "line1" },
         h("span", { class: "gname" }, g.name, g.country ? h("span", { class: "muted small" }, " · " + g.country) : null),
         h("span", { class: "gmoney num" }, fmt$(m))),
-      h("div", { class: "line2" }, "Money this pool season", opts.inTeam && C.last ? " · last week: " + fmt$(wk) : ""),
+      h("div", { class: "line2" }, h("strong", null, "Won " + seasonRange()),
+        " · paid in " + (C.paid[id] || 0) + (C.paid[id] === 1 ? " tournament" : " tournaments"),
+        opts.inTeam && C.last ? " · last week: " + fmt$(wk) : ""),
       stats.length ? h("div", { class: "line2 muted" }, stats.join(" · ")) : null,
       (owners.length || banned || (wk && !opts.inTeam) || g.custom) ? h("div", { class: "tags" },
         banned ? h("span", { class: "tag banned" }, "⛔ Banned this season") : null,
@@ -449,6 +461,7 @@
     app.append(h("div", { class: "team-head" },
       h("p", { class: "name" }, p.name),
       h("p", { class: "big num" }, fmt$(r.total)),
+      h("p", { class: "lead" }, "Team total, " + seasonRange()),
       h("p", { class: "lead" }, ordinal(r.rank) + " place" + (r.tie ? " (tie)" : "") + " out of " + C.rows.length + (C.last ? " · " + plus$(r.week) + " last week" : ""))));
 
     const list = p.golfers.slice().sort((a, b) => (C.money[b] || 0) - (C.money[a] || 0));
@@ -499,7 +512,7 @@
         h("span", null, "Choosing a golfer for ", h("u", null, pickFor.name), " (" + pickFor.golfers.length + " of " + S.league.teamSize + ")"),
         h("button", { class: "light small-btn", onclick: () => { const id = S.picker; S.picker = null; go("#team/" + encodeURIComponent(id)); } }, "✔ Done")));
     } else {
-      app.append(h("p", { class: "lead" }, "Every PGA Tour golfer, with the money he has made this pool season."));
+      app.append(h("p", { class: "lead" }, "Every PGA Tour golfer. The big number is what he has won " + seasonRange() + "."));
     }
 
     const ids = new Set([...Object.keys(S.golf.golfers), ...S.league.customGolfers.map((c) => c.id), ...Object.keys(C.money)]);
@@ -517,7 +530,7 @@
     const filterOpts = [["available", "Not picked yet"], ["all", "All golfers"], ["taken", "Already picked"]];
     if (S.league.banned.length) filterOpts.push(["banned", "Banned"]);
     mk(filterBtns, "golferFilter", filterOpts);
-    mk(sortBtns, "golferSort", [["money", "Most money first"], ["season", "Most " + (Object.values(S.golf.golfers)[0] || {}).seasonYear + " PGA money"], ["name", "A to Z"]]);
+    mk(sortBtns, "golferSort", [["money", "Most money " + seasonRange()], ["season", "Most money calendar year " + (Object.values(S.golf.golfers)[0] || {}).seasonYear], ["name", "A to Z"]]);
 
     function draw() {
       const q = norm(S.golferSearch);
