@@ -125,6 +125,7 @@
     L.season.start = L.season.start || "2026-09-01";
     L.season.end = L.season.end || "2027-08-31";
     L.teamSize = Number(L.teamSize) || 10;
+    L.countBest = Number(L.countBest) || 9;
     for (const k of ["people", "banned", "adjustments", "customGolfers", "pastSeasons"]) if (!Array.isArray(L[k])) L[k] = [];
     L.people.forEach((p) => { if (!Array.isArray(p.golfers)) p.golfers = []; p.golfers = p.golfers.map(String); p.dreg = p.dreg ? String(p.dreg) : null; });
     L.banned = L.banned.map(String);
@@ -290,10 +291,37 @@
       if (p.dreg) (dregOwners[p.dreg] = dregOwners[p.dreg] || []).push(p);
     }
     const teamOf = (p, src) => p.golfers.reduce((s, id) => s + (src[id] || 0), 0);
-    const rows = rankRows(S.league.people.map((p) => ({ p, total: teamOf(p, money), week: last ? teamOf(p, last.gains) : 0 })), weeks.length, !!last);
+    // A team's total = its best 9 golfers (the lowest earner is left out; he stays on the team and counts again if he moves up).
+    const N = S.league.countBest;
+    const best = (p, src) => {
+      const order = p.golfers.map((id, i) => ({ id, i, m: src[id] || 0 })).sort((a, b) => b.m - a.m || a.i - b.i);
+      const counted = order.slice(0, N), dropped = order.slice(N).map((x) => x.id);
+      return { total: counted.reduce((t, x) => t + x.m, 0), dropped };
+    };
+    const before = {};                        // money before the latest week
+    for (const id in money) before[id] = money[id] - (last ? last.gains[id] || 0 : 0);
+    // week-by-week change in each team's best-9 total
+    const weekly = new Map();
+    for (const p of S.league.people) {
+      const cum = {};
+      for (const a of S.league.adjustments) if (p.golfers.includes(a.golferId)) cum[a.golferId] = (cum[a.golferId] || 0) + (Number(a.amount) || 0);
+      let prev = best(p, cum).total;
+      weekly.set(p.id, weeks.map((w) => {
+        for (const id of p.golfers) if (w.gains[id]) cum[id] = (cum[id] || 0) + w.gains[id];
+        const now = best(p, cum).total, d = now - prev;
+        prev = now;
+        return d;
+      }));
+    }
+    const dropped = {};
+    const rows = rankRows(S.league.people.map((p) => {
+      const b = best(p, money);
+      dropped[p.id] = b.dropped;
+      return { p, total: b.total, all: teamOf(p, money), week: last ? b.total - best(p, before).total : 0 };
+    }), weeks.length, !!last);
     const dregRows = rankRows(S.league.people.filter((p) => p.dreg).map((p) => ({
       p, total: money[p.dreg] || 0, week: last ? last.gains[p.dreg] || 0 : 0 })), weeks.length, !!last);
-    return { weeks, money, paid, last, owners, dregOwners, rows, dregRows };
+    return { weeks, money, paid, last, owners, dregOwners, rows, dregRows, dropped, weekly, N };
   }
   const isFree = (id, C) => !(C.owners[id] || []).length && !(C.dregOwners[id] || []).length && !S.league.banned.includes(id);
 
@@ -427,7 +455,7 @@
       h("button", { class: "row-btn", onclick: () => go("#team/" + encodeURIComponent(r.p.id)), "aria-label": ordinal(r.rank) + " place, " + r.p.name + ", " + fmt$(r.total) + ". Tap to see the team." },
         h("span", { class: "place num" }, medal ? h("span", { "aria-hidden": "true" }, medal) : null, h("span", null, ordinal(r.rank)), r.tie ? h("small", null, "tie") : null),
         h("span", { class: "who" }, r.p.name,
-          h("span", { class: "sub" }, r.p.golfers.length + " golfers", move ? " · " : "", move, " · See team ›")),
+          h("span", { class: "sub" }, r.p.golfers.length + " golfers" + (r.p.golfers.length > C.N ? " · best " + C.N + " count" : ""), move ? " · " : "", move, " · See team ›")),
         h("span", { class: "total num" }, fmt$(r.total),
           showWeek && C.last ? h("span", { class: "sub" }, latest(C) + ": " + (r.week ? plus$(r.week) : "$0")) : null)));
   }
@@ -506,7 +534,7 @@
     const owners = (C.owners[id] || []).filter((p) => !opts.hideOwner || p.id !== opts.hideOwner);
     const dregs = (C.dregOwners[id] || []).filter((p) => !opts.hideOwner || p.id !== opts.hideOwner);
     const banned = S.league.banned.includes(id);
-    return h("li", { class: "card" + (banned && !opts.inTeam ? " dim" : "") },
+    return h("li", { class: "card" + ((banned && !opts.inTeam) || opts.notCounted ? " dim" : "") },
       h("div", { class: "line1" },
         h("span", { class: "gname" }, g.name, g.country ? h("span", { class: "muted small" }, " · " + g.country) : null),
         h("span", { class: "gmoney num" }, fmt$(m))),
@@ -515,6 +543,7 @@
         opts.inTeam && C.last ? " · " + "latest week (" + shortDate(C.last.date) + ")" + ": " + fmt$(wk) : ""),
       calLines(g).map((t) => h("div", { class: "line2 muted" }, t)),
       h("div", { class: "tags" },
+        opts.notCounted ? h("span", { class: "tag banned" }, "Not counted right now — lowest on the team") : null,
         h("span", { class: "tag tour-" + (g.tour || "pga") }, TOUR_NAME[g.tour || "pga"]),
         banned ? h("span", { class: "tag banned" }, "⛔ Banned this season") : null,
         owners.length ? h("span", { class: "tag taken" }, (opts.inTeam ? "Also on: " : "On team: ") + owners.map((p) => p.name).join(", ")) : null,
@@ -538,14 +567,15 @@
     app.append(h("div", { class: "team-head" },
       h("p", { class: "name" }, p.name),
       h("p", { class: "big num" }, fmt$(r.total)),
-      h("p", { class: "lead" }, "Team total, " + seasonRange()),
+      h("p", { class: "lead" }, "Team total, " + seasonRange() + (p.golfers.length > C.N ? " — the best " + C.N + " golfers count" : "")),
+      p.golfers.length > C.N ? h("p", { class: "muted" }, "All " + p.golfers.length + " golfers together: " + fmt$(r.all) + ". The lowest earner is left out of the total until he or she moves up.") : null,
       h("p", { class: "lead" }, ordinal(r.rank) + " place" + (r.tie ? " (tie)" : "") + " out of " + C.rows.length + (C.last ? " · " + "latest week (" + shortDate(C.last.date) + ")" + ": " + plus$(r.week) : ""))));
 
     const list = p.golfers.slice().sort((a, b) => (C.money[b] || 0) - (C.money[a] || 0));
     app.append(h("h3", null, p.name + "'s golfers (" + p.golfers.length + " of " + S.league.teamSize + ")"));
     if (!list.length) app.append(h("div", { class: "notice" }, "No golfers on this team yet."));
     app.append(h("ul", { class: "cards" }, list.map((gid) => golferCard(gid, C, {
-      inTeam: true, hideOwner: p.id,
+      inTeam: true, hideOwner: p.id, notCounted: (C.dropped[p.id] || []).includes(gid),
       actions: org ? h("button", { class: "danger small-btn", onclick: async () => {
         if (await ask("Take " + golferInfo(gid).name + " off " + p.name + "'s team?", "Yes, take off", "No, keep", true))
           change("removed " + golferInfo(gid).name + " from " + p.name, (L) => { const q = L.people.find((x) => x.id === p.id); q.golfers = q.golfers.filter((x) => x !== gid); });
@@ -587,8 +617,9 @@
 
     if (C.weeks.length) {
       app.append(h("h3", null, "Week by week (team)"));
-      const rowsW = C.weeks.slice().reverse().map((w) => {
-        const amt = p.golfers.reduce((s, gid) => s + (w.gains[gid] || 0), 0);
+      const ch = C.weekly.get(p.id) || [];
+      const rowsW = C.weeks.map((w, k) => ({ w, k })).reverse().map(({ w, k }) => {
+        const amt = ch[k] || 0;
         return h("tr", null, h("td", null, "Week of " + niceDate(w.date), h("br"), h("span", { class: "muted small" }, w.label)), h("td", { class: "r num" }, fmt$(amt)));
       });
       app.append(h("table", { class: "simple" }, h("tbody", null, rowsW)));
@@ -789,8 +820,8 @@
     app.append(h("h2", null, "📅 Week by Week"), h("p", { class: "lead" }, "Money each team made each week, from every tour. Newest first."));
     if (isOrg() && S.golf.problems && S.golf.problems.length) app.append(h("div", { class: "notice warn" }, "Organizer note — the last money update had a problem: " + S.golf.problems.join("; ")));
     if (!C.weeks.length) { app.append(h("div", { class: "notice" }, "No tournaments have been counted yet this season.")); return; }
-    C.weeks.slice().reverse().forEach((w, i) => {
-      const sumFor = (p) => p.golfers.reduce((s, id) => s + (w.gains[id] || 0), 0);
+    C.weeks.map((w, k) => ({ w, k })).reverse().forEach(({ w, k }, i) => {
+      const sumFor = (p) => (C.weekly.get(p.id) || [])[k] || 0;
       const people = C.rows.map((r) => ({ p: r.p, amt: sumFor(r.p) })).sort((a, b) => b.amt - a.amt || a.p.name.localeCompare(b.p.name));
       const dregs = C.dregRows.map((r) => ({ p: r.p, amt: w.gains[r.p.dreg] || 0 })).filter((x) => x.amt).sort((a, b) => b.amt - a.amt);
       const golfers = Object.keys(w.gains).filter((id) => (C.owners[id] || []).length || (C.dregOwners[id] || []).length)
@@ -831,7 +862,7 @@
         h("li", null, "PGA Tour Champions: official Champions tour events."),
         h("li", null, "LPGA Tour: official LPGA events."),
         h("li", null, "A golfer who plays on more than one tour earns money from each of them.")),
-      h("p", null, "A team's total is all of its golfers' money added together. The Dregs is a separate bonus game and is not added to the team total."),
+      h("p", null, "A team's total is the money of its best " + S.league.countBest + " golfers added together. The golfer with the least money is left out, so one injured golfer can't ruin a team. He or she stays on the team and counts again if they move up. The Dregs is a separate bonus game and is not added to the team total."),
       h("p", null, "The website checks the money lists every day and adds new money by itself after each tournament."),
       h("p", null, "Results from earlier years are on the ", h("a", { href: "#past" }, "Past Years"), " page."));
   }
@@ -917,6 +948,7 @@
     const start = h("input", { type: "date", id: "o-start", value: S.league.season.start });
     const end = h("input", { type: "date", id: "o-end", value: S.league.season.end });
     const size = h("input", { type: "number", id: "o-size", min: "1", max: "40", value: String(S.league.teamSize) });
+    const bestN = h("input", { type: "number", id: "o-best", min: "1", max: "40", value: String(S.league.countBest) });
     const rules = h("textarea", { id: "o-rules" }, S.league.rulesText || "");
     app.append(h("fieldset", null, h("legend", null, "Pool settings"),
       h("label", { class: "big", for: "o-title" }, "Name of the pool"), title,
@@ -924,6 +956,7 @@
       h("label", { class: "big", for: "o-start" }, "Money counts from (first day)"), start,
       h("label", { class: "big", for: "o-end" }, "Money counts until (last day)"), end,
       h("label", { class: "big", for: "o-size" }, "Golfers per team"), size,
+      h("label", { class: "big", for: "o-best" }, "How many of them count toward the team total (the best ones)"), bestN,
       h("label", { class: "big", for: "o-rules" }, "Rules (shown on the Rules page)"), rules,
       h("div", { class: "btn-row" }, h("button", { onclick: () => {
         if (!start.value || !end.value || start.value > end.value) { toast("Please check the two dates."); return; }
@@ -931,6 +964,7 @@
           L.title = title.value.trim() || "Golf Pool"; L.season.name = sname.value.trim();
           L.season.start = start.value; L.season.end = end.value;
           L.teamSize = Math.max(1, Number(size.value) || 10); L.rulesText = rules.value;
+          L.countBest = Math.max(1, Number(bestN.value) || 9);
         });
         toast("Settings saved.");
       } }, "Save settings"))));
@@ -972,7 +1006,7 @@
     const ny = Number(s.start.slice(0, 4)) + 1;
     change("archived " + s.name, (L) => {
       L.pastSeasons.push({ name: s.name, start: s.start, end: s.end, archivedOn: isoOf(new Date()),
-        standings: C.rows.map((r) => ({ name: r.p.name, total: r.total,
+        standings: C.rows.map((r) => ({ name: r.p.name, total: r.total, allTotal: r.all,
           golfers: r.p.golfers.map((id) => ({ name: golferInfo(id).name, tour: tourOf(id), money: C.money[id] || 0 })).sort((a, b) => b.money - a.money) })),
         dregs: C.dregRows.map((r) => ({ name: r.p.name, golfer: golferInfo(r.p.dreg).name, total: r.total })) });
       L.people.forEach((p) => { p.golfers = []; p.dreg = null; });

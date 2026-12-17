@@ -65,6 +65,7 @@ Everyone else sees changes within a few minutes.
 * **PGA Tour:** official money (stat 109) for members plus non-member earnings (stat 139). Only official events count, which are the ones that award FedExCup points. Each run, the difference from the last check is saved as that week's money.
 * **PGA Tour Champions:** the official Charles Schwab Cup money list, the same way.
 * **LPGA:** lpga.com's official money, read tournament by tournament once each event is finished. Unofficial events (Solheim Cup, Grant Thornton, etc.) aren't on the money list, so they don't count.
+* **A team's total = its best 9 golfers.** The golfer with the least money is left out of the published total, so one injured golfer can't ruin a team. That golfer stays on the team, and his or her money is still kept; if they move up, they count again and the new lowest golfer is left out. The organizer can change the number (Organizer → Pool settings → "How many of them count").
 * A golfer who plays on two tours (e.g. PGA Tour and Champions) earns money from both. He is listed under the tour where he has earned the most this calendar year.
 * A team's total is its golfers' money from weeks between the season's start and end dates, plus any of the organizer's money fixes.
 * FedExCup bonus money isn't official money, so it doesn't count.
